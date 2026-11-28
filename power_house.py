@@ -32,6 +32,7 @@ SESSION_LOCK = threading.Lock()
 ASSETS = {
     '/dashboard/dashboard.css': 'text/css; charset=utf-8',
     '/dashboard/dashboard.js': 'text/javascript; charset=utf-8',
+    '/dashboard/battery.js': 'text/javascript; charset=utf-8',
     '/dashboard/model-3.webp': 'image/webp',
 }
 
@@ -134,11 +135,11 @@ class Handler(BaseHTTPRequestHandler):
         if path.path == '/oauth/callback':
             try:
                 with SESSION_LOCK:
-                    app.callback(parse_qs(path.query, keep_blank_values=True, max_num_fields=12))
+                    destination = app.callback(parse_qs(path.query, keep_blank_values=True, max_num_fields=12))
             except ValueError:
                 return self.reply(400, b'Invalid or expired callback. Start sign-in again.', 'text/plain')
             self.send_response(303)
-            self.send_header('Location', '/')
+            self.send_header('Location', destination)
             self.send_header('Referrer-Policy', 'no-referrer')
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
@@ -155,17 +156,20 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         origin = f'http://127.0.0.1:{self.server.server_port}'
-        if (self.path not in ('/test', '/action') or not self.valid_host() or self.headers.get('Origin') != origin or
+        if (self.path not in ('/test', '/action', '/journal') or not self.valid_host() or self.headers.get('Origin') != origin or
                 self.headers.get('X-Local-Nonce') != NONCE or self.headers.get('Content-Type') != 'application/json'):
             return self.reply(403, b'Forbidden', 'text/plain')
         try:
             length = int(self.headers.get('Content-Length', '0'))
-            if not 0 < length <= 8192:
+            limit = 4 * 1024 * 1024 if self.path == '/journal' else 8192
+            if not 0 < length <= limit:
                 raise ValueError()
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError()
-            if self.path == '/action':
+            if self.path == '/journal' and data.get('op') not in ('journal_save','journal_load'):
+                raise ValueError()
+            if self.path in ('/action','/journal'):
                 with SESSION_LOCK:
                     payload = json.dumps(app.action(data), allow_nan=False).encode()
                 return self.reply(200, payload, 'application/json')

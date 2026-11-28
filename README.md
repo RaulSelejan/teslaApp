@@ -20,7 +20,7 @@ For the registered Power House deployment, startup loads the repository’s publ
 | Allowed redirect URI, hosted | `https://YOUR-USERNAME.github.io/callback.html` |
 | Allowed redirect URI, local if accepted | `http://127.0.0.1:8765/oauth/callback` |
 | Fleet API permission | Vehicle Information (`vehicle_device_data`) |
-| OAuth scopes sent by Power House | `openid offline_access vehicle_device_data` |
+| Default owner sign-in scopes | `openid offline_access vehicle_device_data` |
 | Domain for EU registration | `YOUR-USERNAME.github.io` |
 | Fleet API audience and base URL | `https://fleet-api.prd.eu.vn.cloud.tesla.com` |
 
@@ -30,7 +30,7 @@ For the registered Power House deployment, startup loads the repository’s publ
 
 Select the callback you registered, click **Sign in with Tesla**, and complete consent on Tesla's website using the account that sees your Model 3 in the Tesla mobile app. Power House exchanges the code server-side and requests the vehicle list once. Select the car by name and masked VIN. **Read cached data** fetches the last snapshot Tesla holds and displays the timestamps Tesla supplies. **Read live data** makes an on-demand read when discovery reports the car online. If the car has since gone online, click **Discover vehicles** to update its status. Cached coverage varies by vehicle and firmware. A missing value displays as **Unavailable** and a reported zero retains its unit. [Tesla vehicle endpoints](https://developer.tesla.com/docs/fleet-api/endpoints/vehicle-endpoints)
 
-The process keeps credentials and rotating owner tokens in memory. It refreshes on demand and stopping Python clears the session. There is no database, scheduled polling, wake-up request or vehicle command. Vehicle reads can incur Fleet API charges. The local connection checklist shows the last result of each attempted step. If Tesla returns an empty personal list, verify the account in the mobile app, its vehicle access and Vehicle Information consent. A partner token and an empty partner list alone establish only developer access. [Tesla FAQ](https://developer.tesla.com/docs/fleet-api/support/faq)
+The process keeps credentials and rotating owner tokens in memory. It refreshes on demand and stopping Python clears the session. Vehicle data reads are manual and can incur Fleet API charges. The local connection checklist shows the last result of each attempted step. If Tesla returns an empty personal list, verify the account in the mobile app, its vehicle access and Vehicle Information consent. A partner token and an empty partner list alone establish only developer access. [Tesla FAQ](https://developer.tesla.com/docs/fleet-api/support/faq)
 
 ## Vehicle dashboard
 
@@ -40,8 +40,20 @@ The process keeps credentials and rotating owner tokens in memory. It refreshes 
 
 **Read history** keeps up to 32 successful manual reads per vehicle in the running Python session. Select a metric and a baseline to compare readings. Chart positions use the corresponding Tesla block timestamp. Repeated cached timestamps occupy one chart point. The table includes each successful request and its read time.
 
+## Battery & charging
+
+The **Battery & charging** tab uses the selected vehicle's existing snapshot. It shows battery-side session kWh, charging power, usable charge, voltage, pilot and actual current, and rated range projected to 100% using the reported usable charge. You can enter a meter reading for the same session to compare wall and battery energy. Entering distance and average consumption from the in-car Trips screen calculates net driving energy.
+
+During a normal charge, choose **Read live data**, then **Start with this live read**. Take another live read later. The window shows elapsed time, the battery-side energy gained, average battery-side kW and peak sampled charging kW. Confirm one uninterrupted parked charge to save the window. A gain of at least 10 usable percentage points enables a rough capacity estimate (`100 × added kWh / percentage points gained`). This threshold limits the effect of integer charge readings. A changed odometer, falling counter or observed break in charging invalidates the comparison. The optional Tesla battery health evaluation is on the vehicle under **Controls → Service → Battery Health**. Direct nominal full-pack kWh is a separate Fleet Telemetry signal. [Tesla battery health](https://www.tesla.com/ownersmanual/model3/en_lt/GUID-B9807218-7291-4F68-9AFF-7C525CF498F3.html) · [Tesla data definitions](https://developer.tesla.com/docs/fleet-api/fleet-telemetry/available-data)
+
+**Online charging history** is optional. The default sign-in requests only vehicle information, sign-in and token refresh. To use history, enable **Vehicle Charging Management** for the application in the Tesla developer dashboard. Choose **Connection → Optional charging history access → Sign in for charging history** and complete Tesla consent. Tesla bundles `vehicle_charging_cmds` with authority to manage charging. Power House exposes the history read through a fixed `GET /api/1/dx/charging/history` request filtered to the selected authorized VIN. **Load Tesla history** requests one page per click. A record billed in minutes may have no energy value. Account history coverage varies. Tesla’s mobile Charge Stats also provides daily energy totals for home, work, public and Supercharging where available. [Tesla permissions](https://developer.tesla.com/docs/fleet-api/authentication/overview) · [Tesla charging endpoints](https://developer.tesla.com/docs/fleet-api/endpoints/charging-endpoints) · [Charge Stats](https://www.tesla.com/support/tesla-app/charge-stats)
+
+**Import charging CSV** accepts comma, semicolon and tab separated files. Choose date and kWh columns and the date order, then confirm the selected vehicle. Use a single vehicle's file. Where a VIN or suffix column is present the importer also checks its last four characters. The month selector filters the table and chart. Source totals keep Tesla billing records, file imports and partial observation windows distinct. **Export history CSV** preserves all records and the inputs to saved capacity estimates.
+
+New records stay in the current tab until you save or export them. **Save on this PC** writes the displayed vehicle's journal to `.power-house/charging.sqlite3`, excluded from Git. **Open saved journal** restores it after restarting and signing in. The database holds dates, energy and optional window measurements keyed by a digest of the vehicle identifier. The app keeps credentials and tokens in process memory.
+
 Opening dashboard tabs, filtering, comparing readings and changing units use the existing snapshot. The two read buttons each request one snapshot (apart from an authentication retry if a token expires). Signing in initiates vehicle discovery. The dashboard and its assets are served on loopback; the Cloudflare build publishes only the public key and OAuth callback.
 
 ## Verification
 
-Run `python -m unittest -v` in this directory. The tests use mock Tesla responses, a real loopback HTTP server and disposable encrypted keys. Live acceptance requires owner consent, a discovered vehicle and a successful snapshot in the interface.
+Run `python -m unittest -v` and `node --test test_battery.cjs` in this directory. The tests use mock Tesla responses, a real loopback HTTP server, disposable charge journals and encrypted keys. Node is needed only for the JavaScript tests. Live history requires owner consent for charging history.

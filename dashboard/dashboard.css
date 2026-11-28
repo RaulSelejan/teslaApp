@@ -225,3 +225,68 @@ footer b { margin: 0 5px; font-weight: 400; color: #69697b; }
   .identity { padding-top: 15px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+
+.source-note { padding: 10px 15px; border-left: 2px solid var(--purple); color: var(--muted); background: #1b1928; margin-bottom: 14px; font-size: .86rem; }
+.energy-metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); padding: 22px 0; background: linear-gradient(115deg,#1d2522 0%,#171a20 43%,#191823 100%); }
+.energy-metrics > div { padding: 1px clamp(12px,1.65vw,26px); border-left: 1px solid #383a40; }
+.energy-metrics > div:first-child { border-left: 0; }
+.energy-metrics span, .capacity-result > span { display: block; color: #cfceda; font-size: .84rem; font-weight: 550; }
+.energy-metrics strong, .capacity-result strong { display: block; margin: 8px 0; font-size: clamp(1.55rem,2.65vw,3rem); font-weight: 530; letter-spacing: -.06em; font-variant-numeric: tabular-nums; }
+.energy-metrics > div:first-child strong, .capacity-result strong { color: var(--green); }
+.energy-metrics small { display: block; color: var(--sub); line-height: 1.4; font-size: .75rem; }
+.energy-metrics meter { display: block; width: 85%; height: 8px; margin-top: 6px; accent-color: var(--green); }
+.battery-grid { display: grid; grid-template-columns: minmax(0,1.3fr) minmax(0,1fr); gap: 16px; margin-top: 16px; align-items: stretch; }
+.battery-card { padding: clamp(17px,1.8vw,27px); }
+.battery-card .card-head { margin-bottom: 14px; }
+.battery-actions, .ledger-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.battery-actions { margin: 14px 0; }
+.capacity-result { padding: 15px 17px; margin-top: 14px; border: 1px solid #3c4140; border-radius: 10px; background: linear-gradient(100deg,#202720,#1b1c23); }
+.capacity-result strong { font-size: 1.75rem; line-height: 1.15; }
+.capacity-result .subtle, .battery-details .subtle { font-size: .8rem; }
+.window-card > .subtle { max-width: 64ch; }
+#continuity-label { margin: 3px 0 14px; }
+.battery-details { border-top: 1px solid var(--line); margin-top: 15px; padding-top: 14px; }
+.battery-details summary { font-size: .9rem; }
+.battery-details label, .column-pickers label { display: grid; gap: 6px; color: var(--muted); font-size: .8rem; }
+.battery-details label { margin: 13px 0 5px; }
+.battery-details input { width: 9em; }
+.battery-details .subtle, #cloud-history-note, #ledger-message:not(:empty) { margin-top: 8px; }
+#charge-trace > div { display: grid; grid-template-columns: 7.5em minmax(32px,1fr) 5.5em; gap: 8px; align-items: center; padding-top: 7px; font: .76rem var(--mono); color: var(--muted); }
+#charge-trace meter { width: 100%; accent-color: var(--purple); }
+#charge-trace b { text-align: right; color: var(--ink); font-weight: 500; }
+.ledger-summary { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin: 16px 0; }
+.ledger-summary > div { border-left: 2px solid var(--purple); padding: 2px 8px; }
+.ledger-summary > div:nth-child(2) { border-color: var(--ice); }
+.ledger-summary > div:nth-child(3) { border-color: var(--green); }
+.ledger-summary dt { font-size: .76rem; }
+.ledger-summary dd { text-align: left; font-size: .9rem; margin-top: 4px; }
+.ledger th:first-child, .ledger td:first-child { padding-left: 8px; }
+.ledger td.time { min-width: 9rem; }
+.archive-note, .battery-sources { margin-top: 14px; }
+.archive-note, #cloud-history-note { font-size: .79rem; }
+.file-button { position: relative; display: inline-flex; border: 1px solid #3b3b4b; background: #1c1d28; border-radius: 8px; padding: 10px 15px; font-size: .88rem; font-weight: 620; cursor: pointer; }
+.file-button:focus-within { outline: 2px solid var(--purple); outline-offset: 2px; }
+.file-button input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.csv-mapping { padding: 13px; margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.column-pickers { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0; }
+.column-pickers label { min-width: 0; max-width: 100%; }
+.csv-mapping button + button { margin-left: 6px; }
+.battery-sources p { max-width: 100ch; color: var(--muted); font-size: .86rem; line-height: 1.6; margin-top: 12px; }
+.battery-sources a { color: var(--purple); white-space: nowrap; }
+.battery-sources a:hover { text-decoration: underline; }
+.energy-chart { padding-bottom: 14px; }
+.energy-chart .filter-label { display: inline-flex; align-items: center; margin: 12px 0 3px; gap: 8px; }
+#energy-bars { display: grid; gap: 5px; max-height: 240px; overflow: auto; margin-top: 9px; }
+#energy-bars > div { display: grid; grid-template-columns: 7.5em minmax(30px,1fr) 6.5em; gap: 10px; align-items: center; color: var(--muted); font: .76rem var(--mono); }
+#energy-bars meter { width: 100%; height: 13px; accent-color: var(--purple); }
+#energy-bars span { text-align: right; }
+.battery-details .column-pickers label { margin: 3px 0; }
+@media (max-width: 900px) { .nav-extra { display: none; } }
+@media (max-width: 720px) {
+  .energy-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px 0; padding-block: 16px; }
+  .energy-metrics > div:nth-child(3) { border-left: 0; }
+  .battery-grid { grid-template-columns: minmax(0,1fr); gap: 12px; margin-top: 12px; }
+  .ledger-summary { grid-template-columns: 1fr; }
+  .ledger-summary > div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .ledger-summary dd { margin-top: 0; text-align: right; }
+}

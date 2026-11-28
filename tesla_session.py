@@ -5,16 +5,20 @@ import re
 import secrets
 import shutil
 import ssl
+import sqlite3
 import subprocess
 import time
 from urllib.error import URLError
 from urllib.parse import urlencode
 
 from dashboard_data import make_snapshot, reading_summary
+from charging_history import PAGE_SIZE, history_page
+import charge_journal
 
 LOCAL_CALLBACK = 'http://127.0.0.1:8765/oauth/callback'
 KEY_PATH = '/.well-known/appspecific/com.tesla.3p.public-key.pem'
 SCOPE = 'openid offline_access vehicle_device_data'
+HISTORY_SCOPE = 'vehicle_charging_cmds'
 VIN = re.compile(r'[A-HJ-NPR-Z0-9]{17}')
 DOMAIN = re.compile(r'(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}')
 STEPS = ('Developer credentials', 'Partner authentication', 'Public key availability',
@@ -100,6 +104,8 @@ class Session:
         self.snapshot = None
         self.latest = {}
         self.history = {}
+        self.history_granted = False
+        self.history_notice = ''
 
     def call(self, url, data=None, token=None, json_body=False):
         status, body = self.request(url, data, token, json_body)
@@ -119,6 +125,8 @@ class Session:
         self.snapshot = None
         self.latest.clear()
         self.history.clear()
+        self.history_granted = False
+        self.history_notice = ''
         self.checks.update(dict.fromkeys((OWNER, LIST, READ), 'Unchecked'))
 
     def configure(self, d):
@@ -197,24 +205,30 @@ class Session:
             raise Problem('EU lookup did not return the expected public key.')
         self.checks[REG] = 'Registered key verified in Europe'
 
-    def signin(self, hosted):
+    def signin(self, hosted, history=False):
         if not self.client or (hosted and not self.domain):
             raise Problem('Enter credentials and configure the domain for HTTPS sign-in.')
-        self.forget_owner()
+        if not history:
+            self.forget_owner()
+        self.history_notice = ''
         redirect = 'https://' + self.domain + '/callback.html' if hosted else LOCAL_CALLBACK
         state = secrets.token_urlsafe(32)
-        self.pending = (state, time.monotonic() + 600, redirect)
-        self.checks[OWNER] = 'Waiting for Tesla consent'
+        self.pending = (state, time.monotonic() + 600, redirect, history)
+        if not self.refresh:
+            self.checks[OWNER] = 'Waiting for Tesla consent'
         return 'https://auth.tesla.com/oauth2/v3/authorize?' + urlencode(dict(client_id=self.client,
-            redirect_uri=redirect, scope=SCOPE, response_type='code', state=state,
+            redirect_uri=redirect, scope=SCOPE + (' ' + HISTORY_SCOPE if history else ''), response_type='code', state=state,
             prompt_missing_scopes='true', require_requested_scopes='true'))
 
-    def tokens(self, data):
+    def tokens(self, data, history=False):
         body = self.call(self.auth, data)
         access, refresh, ttl = (body.get(k) for k in ('access_token','refresh_token','expires_in'))
         if not all(isinstance(v, str) and v for v in (access, refresh)) or not isinstance(ttl, (int,float)) or ttl <= 0:
             raise Problem('Tesla returned incomplete token information. Check offline access and sign in again.')
         self.access, self.refresh = access, refresh
+        granted = body.get('scope')
+        self.history_granted = history and (granted is None or
+                                           isinstance(granted, str) and HISTORY_SCOPE in granted.split())
         self.expires = time.monotonic() + ttl
         self.checks[OWNER] = 'Authorized'
 
@@ -223,7 +237,7 @@ class Session:
         if (not self.pending or len(values) != 1 or not values[0].isascii() or
             not secrets.compare_digest(values[0], self.pending[0]) or time.monotonic() >= self.pending[1]):
             raise ValueError('Invalid state')
-        redirect = self.pending[2]
+        redirect, history = self.pending[2:]
         self.pending = None
         try:
             if 'error' in query:
@@ -233,22 +247,34 @@ class Session:
             if len(codes) != 1 or not codes[0]:
                 raise Problem('Tesla returned no unique authorization code.')
             self.tokens(dict(grant_type='authorization_code', client_id=self.client, client_secret=self.secret,
-                             audience=self.base, redirect_uri=redirect, code=codes[0]))
+                             audience=self.base, redirect_uri=redirect, code=codes[0]), history)
         except (Problem, OSError, ValueError) as err:
-            self.failure(OWNER, err)
-            return
+            if history:
+                self.history_notice = 'Charging history sign-in failed. Check Vehicle Charging Management in Tesla’s developer dashboard and retry.'
+            if not self.refresh:
+                self.failure(OWNER, err)
+            return '/#battery' if history else '/'
+        # A fresh grant may belong to a different owner, including after an upgrade.
+        self.cars.clear()
+        self.snapshot = None
+        self.latest.clear()
+        self.history.clear()
+        self.checks[LIST] = self.checks[READ] = 'Unchecked'
+        if history and not self.history_granted:
+            self.history_notice = 'Tesla did not grant Vehicle Charging Management.'
         self.action({'op':'discover'})
+        return '/#battery' if history else '/'
 
     def renew(self):
         try:
-            self.tokens(dict(grant_type='refresh_token', client_id=self.client, refresh_token=self.refresh))
+            self.tokens(dict(grant_type='refresh_token', client_id=self.client, refresh_token=self.refresh), self.history_granted)
         except (Problem, OSError, ValueError) as err:
             if isinstance(err, TeslaError) and err.status in (400, 401):
                 self.forget_owner()
             self.failure(OWNER, err)
             raise
 
-    def read(self, path):
+    def read(self, path, *, envelope=False):
         if not self.refresh:
             raise Problem('Sign in with Tesla first.')
         if time.monotonic() + 60 >= self.expires:
@@ -260,7 +286,17 @@ class Session:
                 raise
             self.renew()
             body = self.call(self.base + path, token=self.access)
-        return body.get('response')
+        return body if envelope else body.get('response')
+
+    def charging_history(self, car_key, page):
+        car = self.cars.get(car_key)
+        if not car or not self.history_granted:
+            raise Problem('Connect Tesla charging history for an authorized vehicle first.')
+        if type(page) is not int or not 1 <= page <= 1000000:
+            raise Problem('Invalid history page.')
+        query = urlencode(dict(vin=car['vin'], pageNo=page, pageSize=PAGE_SIZE))
+        body = self.read('/api/1/dx/charging/history?' + query, envelope=True)
+        return history_page(body, car['vin'], page)
 
     def discover(self):
         old_keys = {car['vin']: key for key, car in self.cars.items()}
@@ -337,7 +373,32 @@ class Session:
                     raise Problem('Confirm the exact domain to submit registration.')
                 self.registration(op == 'register')
             elif op == 'signin':
-                extra['authorize'] = self.signin(d.get('hosted') is True)
+                extra['authorize'] = self.signin(d.get('hosted') is True, d.get('history') is True)
+            elif op == 'charging_history':
+                try:
+                    extra['charge_page'] = self.charging_history(d.get('car'), d.get('page', 1))
+                except (Problem, OSError, ValueError) as err:
+                    if isinstance(err, TeslaError):
+                        extra['history_error'] = f'Tesla history returned HTTP {err.status}. ' + {
+                            403: 'Check Vehicle Charging Management in Tesla and sign in for history again.',
+                            429: 'Tesla has rate-limited this request. Try again later.',
+                        }.get(err.status, 'Try loading the page again later.')
+                    else:
+                        extra['history_error'] = str(err) if isinstance(err, (ValueError, Problem)) else 'Could not reach Tesla. Try again.'
+            elif op in ('journal_save','journal_load'):
+                car = self.cars.get(d.get('car'))
+                if not car or not self.refresh:
+                    extra['journal_error'] = 'Sign in and select an authorized vehicle first.'
+                else:
+                    try:
+                        if op == 'journal_save':
+                            extra['journal_saved'] = charge_journal.save(self.root, car['vin'], d.get('records'))
+                        else:
+                            extra['journal_rows'] = charge_journal.load(self.root, car['vin'])
+                    except ValueError as err:
+                        extra['journal_error'] = str(err)
+                    except (OSError, sqlite3.Error):
+                        extra['journal_error'] = 'Could not access the local charge journal. Check disk space and file permissions.'
             elif op == 'discover':
                 self.discover()
             elif op in ('live','cached'):
@@ -350,10 +411,14 @@ class Session:
             self.failure(steps[op], err)
         if self.pending and time.monotonic() >= self.pending[1]:
             self.pending = None
-            self.checks[OWNER] = 'Sign-in expired. Start sign-in again.'
+            if self.refresh:
+                self.history_notice = 'Charging history sign-in expired. Start it again.'
+            else:
+                self.checks[OWNER] = 'Sign-in expired. Start sign-in again.'
         cars = {k: dict(name=v.get('display_name') or 'Unnamed Tesla', state=v.get('state') or 'Unavailable',
                         vin='••••' + v['vin'][-4:]) for k,v in self.cars.items()}
         selected = d.get('car') or (self.snapshot['car'] if self.snapshot else None)
         return dict(checks=self.checks, cars=cars, snapshot=self.latest.get(selected),
                     history=self.history.get(selected, []), public=self.public,
-                    domain=self.domain, key_path=KEY_PATH, **extra)
+                    domain=self.domain, key_path=KEY_PATH, history_granted=self.history_granted,
+                    history_notice=self.history_notice, **extra)

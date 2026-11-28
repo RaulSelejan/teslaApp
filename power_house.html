@@ -7,6 +7,7 @@
   <meta name="local-nonce" content="__NONCE__">
   <title>Power House · Vehicle dashboard</title>
   <link rel="stylesheet" href="/dashboard/dashboard.css">
+  <script src="/dashboard/battery.js" defer></script>
   <script src="/dashboard/dashboard.js" defer></script>
 </head>
 <body>
@@ -15,6 +16,7 @@
     <a class="brand" href="#overview"><span class="brand-mark" aria-hidden="true"></span>Power House</a>
     <nav aria-label="Dashboard">
       <a href="#overview" aria-current="page">Overview</a>
+      <a href="#battery" aria-label="Battery and charging">Battery<span class="nav-extra">&nbsp;&amp; charging</span></a>
       <a href="#signals">Signals</a>
       <a href="#history">Read history</a>
       <a href="#connection">Connection</a>
@@ -58,7 +60,7 @@
           </div>
           <div class="garage-specs">
             <div><span>Odometer</span><b id="odo">Unavailable</b></div>
-            <div><span>Estimated range</span><b id="range">Unavailable</b></div>
+            <div><span id="range-label">Estimated range</span><b id="range">Unavailable</b></div>
             <div><span>Software</span><b id="firmware">Unavailable</b></div>
           </div>
         </article>
@@ -114,6 +116,84 @@
       </div>
     </section>
 
+    <section id="battery" class="screen" hidden>
+      <p id="charge-source" class="source-note" hidden></p>
+      <div class="energy-metrics card">
+        <div><span>Battery-side energy added</span><strong id="energy-added">—</strong><small>Session counter from Tesla</small></div>
+        <div><span>Charging power</span><strong id="energy-power">—</strong><small id="supply-detail"></small></div>
+        <div><span>Usable charge</span><strong id="energy-soc">—</strong><small id="limit-detail"></small><meter id="lab-soc-meter" min="0" max="100" aria-label="Usable battery charge" hidden></meter></div>
+        <div><span>Rated range at 100%</span><strong id="full-range">—</strong><small>Projected from rated range and usable charge</small></div>
+      </div>
+      <div class="battery-grid">
+        <article class="card battery-card window-card">
+          <div class="card-head"><h2>Track a charge</h2><span id="window-state" class="badge">Ready</span></div>
+          <p class="subtle" id="window-note" aria-live="polite"></p>
+          <div class="battery-actions">
+            <button type="button" class="primary" id="track-start">Start with this live read</button>
+            <button type="button" id="track-finish" hidden>Save charge window</button>
+            <button type="button" id="track-clear" hidden>Discard window</button>
+          </div>
+          <label class="check-label" id="continuity-label" hidden><input type="checkbox" id="continuous">These readings cover one uninterrupted charge while parked.</label>
+          <dl class="compact-list" id="window-detail"></dl>
+          <div class="capacity-result"><span>Estimated usable capacity</span><strong id="capacity-result">—</strong><p id="capacity-note" class="subtle"></p></div>
+          <details class="battery-details" id="trace-panel" hidden><summary>Observed power readings</summary><div id="charge-trace"></div></details>
+        </article>
+        <article class="card battery-card">
+          <div class="card-head"><h2>Power at the plug</h2></div>
+          <dl class="compact-list" id="supply-signals"></dl>
+          <details class="battery-details"><summary>Compare with your electricity meter</summary>
+            <label for="wall-kwh">Metered kWh for the same charge and time period</label>
+            <input type="number" id="wall-kwh" min="0" step="any" placeholder="kWh" inputmode="decimal">
+            <p class="subtle" id="wall-result" aria-live="polite"></p>
+          </details>
+          <details class="battery-details"><summary>Driving consumption from the trip meter</summary>
+            <p class="subtle">Enter distance and average consumption from the same trip on your Tesla’s Trips screen.</p>
+            <div class="column-pickers">
+              <label>Distance units<select id="trip-units"><option value="km">Kilometres</option><option value="mi">Miles</option></select></label>
+              <label><span id="trip-distance-label">Distance (km)</span><input type="number" id="trip-distance" min="0" step="any" inputmode="decimal"></label>
+              <label><span id="trip-use-label">Average (Wh/km)</span><input type="number" id="trip-use" step="any" inputmode="decimal"></label>
+            </div>
+            <p class="subtle" id="trip-result" aria-live="polite"></p>
+          </details>
+        </article>
+      </div>
+      <div class="section-head"><h2>Charging history</h2><label class="filter-label">Month <select id="charge-month"><option value="">All months</option></select></label></div>
+      <article class="card battery-card ledger">
+        <div class="ledger-toolbar">
+          <button type="button" id="history-connect">Connect Tesla charging history</button>
+          <button type="button" class="primary" id="history-load" hidden>Load Tesla history</button>
+          <label class="file-button">Import charging CSV<input type="file" id="charge-import" accept=".csv,text/csv"></label>
+          <button type="button" id="charge-export" disabled>Export history CSV</button>
+          <button type="button" id="journal-save" disabled>Save on this PC</button>
+          <button type="button" id="journal-load">Open saved journal</button>
+        </div>
+        <p id="cloud-history-note" class="subtle"></p>
+        <p class="subtle" id="ledger-message" role="status"></p>
+        <div id="csv-mapping" class="csv-mapping" hidden>
+          <p class="subtle">Match your file’s columns to this vehicle. Use a session or daily energy total per row. Include only charging energy in kWh.</p>
+          <div class="column-pickers">
+            <label>Date or start time<select id="csv-date"></select></label>
+            <label>Energy (kWh)<select id="csv-energy"></select></label>
+            <label>Date order<select id="csv-order"><option value="iso">Year–month–day (ISO)</option><option value="dmy">Day–month–year</option><option value="mdy">Month–day–year</option></select></label>
+          </div>
+          <button type="button" id="csv-apply">Import for selected vehicle</button><button type="button" id="csv-cancel">Cancel</button>
+        </div>
+        <dl class="ledger-summary" id="ledger-totals"></dl>
+        <details class="battery-details energy-chart" id="history-chart" hidden open><summary>Energy over time</summary>
+          <label class="filter-label">Source <select id="chart-source"><option value="tesla">Tesla history</option><option value="file">Imported CSV</option><option value="window">Observed windows</option></select></label>
+          <p class="subtle" id="chart-caption"></p><div id="energy-bars"></div>
+        </details>
+        <div class="table-scroll"><table><thead><tr><th>Date</th><th>Source</th><th>Energy</th><th>Duration</th><th>Average power</th><th>Est. usable capacity</th></tr></thead><tbody id="charge-rows"></tbody></table></div>
+        <button type="button" id="ledger-more" hidden>Show more records</button>
+        <p class="subtle archive-note">Save the journal on this PC or export a CSV to keep records after closing this tab. Each source has its own total because sources can cover the same charge.</p>
+      </article>
+      <details class="card battery-card battery-sources"><summary>Battery health and Tesla history sources</summary>
+        <p>For Tesla’s battery health assessment, open <b>Controls → Service → Battery Health</b> on an equipped Model 3. Tesla also documents full-pack nominal energy, pack energy remaining, and module temperatures through Fleet Telemetry. These require a separate telemetry setup. <a href="https://www.tesla.com/ownersmanual/model3/en_lt/GUID-B9807218-7291-4F68-9AFF-7C525CF498F3.html" target="_blank" rel="noreferrer">Model 3 manual ↗</a> · <a href="https://developer.tesla.com/docs/fleet-api/fleet-telemetry/available-data" target="_blank" rel="noreferrer">Tesla telemetry fields ↗</a></p>
+        <p>The Tesla app’s <b>Charging → Charge Stats</b> shows historical energy by day and charging location type. <b>Charging History</b> offers Supercharging records and invoice downloads. Power House accepts a CSV with a date and kWh column. <a href="https://www.tesla.com/support/tesla-app/charge-stats" target="_blank" rel="noreferrer">Charge Stats ↗</a> · <a href="https://www.tesla.com/support/charging/supercharging" target="_blank" rel="noreferrer">Charging History ↗</a></p>
+        <p>Tesla groups online charging history with start/stop charging permission. The detailed fleet-owner sessions endpoint is for business fleets. <a href="https://developer.tesla.com/docs/fleet-api/endpoints/charging-endpoints" target="_blank" rel="noreferrer">Charging endpoints ↗</a> · <a href="https://developer.tesla.com/docs/fleet-api/authentication/overview" target="_blank" rel="noreferrer">Permissions ↗</a></p>
+      </details>
+    </section>
+
     <section id="signals" class="screen" hidden>
       <article class="card signal-card">
         <div class="explore-tools">
@@ -158,6 +238,11 @@
             <select id="redirect"><option value="local">Local loopback</option><option value="hosted">Hosted HTTPS callback</option></select>
             <p id="ownerStatus" aria-live="polite"></p>
             <button id="signin" class="primary" disabled>Sign in with Tesla</button>
+            <details class="battery-details" id="history-permission"><summary>Optional charging history access</summary>
+              <p>Tesla bundles charging history with charging management permission, which also permits starting and stopping a charge. Power House uses this permission to read historical records. Enable Vehicle Charging Management for this application in the Tesla developer dashboard, then give consent on Tesla’s sign-in screen.</p>
+              <button id="signin-history" type="button" disabled>Sign in for charging history</button>
+              <p id="history-signin-note" role="status"></p>
+            </details>
             <button id="discover" disabled>Discover vehicles</button>
           </article>
           <details class="card settings"><summary>Application registration</summary>

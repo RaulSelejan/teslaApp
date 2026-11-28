@@ -3,7 +3,7 @@
 const el = id => document.getElementById(id);
 const nonce = document.querySelector('meta[name="local-nonce"]').content;
 const unavailable = 'Unavailable';
-const views = {overview:'Vehicle overview', signals:'Signal explorer', history:'Read history', connection:'Connection'};
+const views = {overview:'Vehicle overview', battery:'Battery & charging', signals:'Signal explorer', history:'Read history', connection:'Connection'};
 const groups = {
   charge_state:'Battery & charge', climate_state:'Climate', tyres:'Tyres',
   vehicle_state:'Vehicle state', vehicle_config:'Configuration', gui_settings:'Vehicle preferences'
@@ -131,7 +131,10 @@ function renderOverview() {
   toggleBadge('vehicle-state', vehicleState, vehicleState === 'online');
   el('vehicle-state').title = 'Last state returned by vehicle discovery';
   fill('odo', reading('vehicle_state.odometer'));
-  fill('range', reading('charge_state.est_battery_range'));
+  const rangeKey = ['charge_state.est_battery_range','charge_state.battery_range','charge_state.ideal_battery_range']
+    .find(key=>numberAt(key)!==null) || 'charge_state.est_battery_range';
+  el('range-label').textContent = fields.get(rangeKey)?.label || 'Estimated range';
+  fill('range',reading(rangeKey));
   fill('firmware', firstWord(raw('vehicle_state.car_version')));
   el('firmware').title = reading('vehicle_state.car_version');
   const charging = reading('charge_state.charging_state');
@@ -209,7 +212,8 @@ function renderSignals() {
     return (!system || group === system) && (!el('present-only').checked || signal.value != null) &&
       (signal.label + ' ' + signalKey(signal) + ' ' + (groups[group] || group)).toLowerCase().includes(query);
   });
-  el('signal-count').textContent = matching.length + ' of ' + signals.length + ' signals';
+  const available=signals.filter(signal=>signal.value!=null).length;
+  el('signal-count').textContent = matching.length+' of '+signals.length+' shown · '+available+' available in snapshot';
   const rows = matching.map(signal => {
     const tr = document.createElement('tr');
     const label = textNode('td',signal.label);
@@ -361,6 +365,9 @@ function renderConnection(previous, op) {
   el('ownerStatus').textContent = connected?'Signed in with Tesla.':!ready?'Enter your developer credentials to enable sign-in.':
     owner==='Unchecked'?'Ready to sign in with Tesla.':owner;
   el('signin').disabled=!ready;
+  el('signin-history').disabled=!ready;
+  el('history-signin-note').textContent=state.history_notice || '';
+  if (state.history_notice) el('history-permission').open=true;
   el('signin').textContent=connected?'Sign in again with Tesla':'Sign in with Tesla';
   // An authorized owner can also retry a read after a transient token refresh error.
   el('discover').disabled=!connected && !Object.keys(state.cars).length;
@@ -407,6 +414,7 @@ function renderView() {
   if (view==='history') sub='The last 32 manual reads for this vehicle, kept in session memory.';
   el('view-sub').textContent=sub;
   if (view==='overview') renderOverview();
+  if (view==='battery' && typeof batteryLab !== 'undefined') batteryLab.render();
   if (view==='signals') renderSignals();
   if (view==='history') renderHistory();
 }
@@ -416,6 +424,7 @@ function render(data, op) {
   state=data;
   if (!Object.hasOwn(data.cars,selectedCar)) selectedCar=data.snapshot?.car || Object.keys(data.cars)[0];
   fields=new Map((data.snapshot?.signals || []).map(field=>[signalKey(field),field]));
+  if (typeof batteryLab !== 'undefined') batteryLab.receive(data);
   el('cars').replaceChildren(...Object.entries(data.cars).map(([key,car])=>new Option(car.name+' · '+car.vin,key)));
   if (selectedCar) el('cars').value=selectedCar;
   const connected=data.checks['Personal OAuth authorization']==='Authorized';
@@ -442,7 +451,7 @@ async function send(op, fields={}, path='/action') {
   message('notice',['cached','live'].includes(op)?'Reading vehicle data…':'');
   try {
     const body={op,...fields};
-    if (selectedCar && !body.car && path==='/action') body.car=selectedCar;
+    if (selectedCar && !body.car && path!=='/test') body.car=selectedCar;
     const response=await fetch(path,{method:'POST',cache:'no-store',
       headers:{'Content-Type':'application/json','X-Local-Nonce':nonce},body:JSON.stringify(body)});
     if (!response.ok) throw Error('Local request failed (HTTP '+response.status+'). Reload Power House and retry.');
@@ -491,6 +500,7 @@ el('signin').onclick=()=>{
   if(state?.checks['Personal OAuth authorization']==='Authorized' && !confirm('Start a new Tesla sign-in for this connected session?'))return;
   send('signin',{hosted:el('redirect').value==='hosted'});
 };
+if (typeof batteryLab !== 'undefined') batteryLab.bind();
 for (const button of document.querySelectorAll('[data-op]')) button.onclick=()=>send(button.dataset.op);
 for (const op of ['discover','cached','live']) el(op).onclick=()=>send(op);
 el('cars').onchange=()=>send('status',{car:el('cars').value});
